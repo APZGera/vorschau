@@ -1,0 +1,60 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vorschau</title>
+<meta name="robots" content="noindex, nofollow, noarchive">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; worker-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'">
+<style>
+body { margin: 0; min-height: 100vh; display: grid; place-content: center; padding: 24px; background: #27332c; color: #f6f3ed; font: 400 19px/1.5 Georgia, serif; }
+p { max-width: 34em; margin: 0 0 14px; }
+</style>
+</head>
+<body>
+<div id="text"><p>Die Vorschau wird geöffnet …</p></div>
+<noscript><p>Dafür muss JavaScript eingeschaltet sein.</p></noscript>
+<script>
+/* Steht als index.html und als 404.html im Lager. Der Schlüssel kommt aus dem Link hinter dem #, wird nie an den Server geschickt
+   und bleibt danach nur in diesem Browser. */
+(async () => {
+  const W = location.pathname.includes('/s/') ? location.pathname.slice(0, location.pathname.indexOf('/s/') + 1) : location.pathname.replace(/[^/]*$/, '');
+  const sag = (...z) => { document.getElementById('text').replaceChildren(...z.map(t => Object.assign(document.createElement('p'), { textContent: t }))); };
+  const ANDERS = 'Öffne den Link am besten direkt in Safari oder Chrome, nicht in einem privaten Fenster und nicht innerhalb einer anderen App.';
+  if (!window.isSecureContext || !('serviceWorker' in navigator) || !window.indexedDB || !crypto.subtle) return sag('Dieser Browser kann die Vorschau nicht öffnen.', ANDERS);
+  const lager = (art, fn) => new Promise((ja, nein) => {
+    const r = indexedDB.open('vorschau', 1); r.onupgradeneeded = () => r.result.createObjectStore('s'); r.onerror = () => nein(r.error);
+    r.onsuccess = () => { const t = r.result.transaction('s', art), q = fn(t.objectStore('s')); t.oncomplete = () => { r.result.close(); ja(q.result); }; t.onerror = () => nein(t.error); };
+  });
+  try {
+    const teil = location.hash.slice(1).match(/^[A-Za-z0-9_-]{22}/); let k;
+    if (teil) {
+      const b = Uint8Array.from(atob(teil[0].replace(/-/g, '+').replace(/_/g, '/') + '=='), c => c.charCodeAt(0));
+      const wurzel = await crypto.subtle.importKey('raw', b, 'HKDF', false, ['deriveBits']), aus = async t => new Uint8Array(await crypto.subtle.deriveBits({ name: 'HKDF', hash: 'SHA-256', salt: new Uint8Array(0), info: new TextEncoder().encode(t) }, wurzel, 256));
+      k = { inhalt: await aus('inhalt'), name: await aus('name') };
+      // Speichern und zurücklesen, denn der Helfer kommt nur an das heran, was wirklich im Browser liegt
+      await lager('readwrite', s => s.put(k, 'neu')); k = await lager('readonly', s => s.get('neu'));
+    } else k = await lager('readonly', s => s.get('k'));
+    if (!k) return sag('Zu diesem Link gehört noch ein Schlüssel.', 'Öffne bitte noch einmal den vollständigen Link aus der Nachricht. Der hintere Teil nach dem # muss dabei sein.');
+    // Stimmt der Schlüssel? Einmal die Startseite öffnen, bevor er gespeichert wird
+    const pfad = new TextEncoder().encode('index.html'), name = [...new Uint8Array(await crypto.subtle.sign('HMAC', await crypto.subtle.importKey('raw', k.name, { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']), pfad))].map(x => x.toString(16).padStart(2, '0')).join('').slice(0, 40);
+    const r = await fetch(W + 'd/' + name, { cache: 'no-cache' });
+    if (r.status === 404) return sag('Dieser Link ist unvollständig oder die Vorschau wurde beendet.', 'Frag nach dem aktuellen Link.');
+    if (!r.ok) throw new Error(r.status);
+    const d = new Uint8Array(await r.arrayBuffer()); await crypto.subtle.decrypt({ name: 'AES-GCM', iv: d.subarray(0, 12), additionalData: pfad }, await crypto.subtle.importKey('raw', k.inhalt, 'AES-GCM', false, ['decrypt']), d.subarray(12));
+    if (teil) await lager('readwrite', s => { s.delete('neu'); return s.put(k, 'k'); });
+    const reg = await navigator.serviceWorker.register(W + 'sw.js', { scope: W });
+    const w = reg.active || reg.waiting || reg.installing;
+    if (w.state !== 'activated') await new Promise(ja => { w.addEventListener('statechange', () => { if (w.state === 'activated') ja(); }); if (w.state === 'activated') ja(); });
+    (reg.active || w).postMessage('neu');
+    // Landet man trotzdem wieder hier, greift der Helfer nicht. Dann lieber eine Erklärung als eine Schleife
+    const n = +(sessionStorage.getItem('vorschau-versuch') || 0), jetzt = Date.now(), [zahl, seit] = [n % 10, Math.floor(n / 10)];
+    if (zahl >= 3 && jetzt - seit < 15000) { sessionStorage.removeItem('vorschau-versuch'); return sag('Die Vorschau lässt sich in diesem Fenster nicht öffnen.', ANDERS); }
+    sessionStorage.setItem('vorschau-versuch', (jetzt - seit < 15000 ? seit : jetzt) * 10 + (jetzt - seit < 15000 ? zahl + 1 : 1));
+    location.replace(location.pathname.startsWith(W + 's/') ? location.pathname : W + 's/index.html');
+  } catch (e) { sag('Die Vorschau ließ sich nicht öffnen.', 'Prüfe die Internetverbindung und lade die Seite neu. ' + ANDERS); }
+})();
+</script>
+</body>
+</html>
